@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minkowski Spacetime Diagram</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --panel: #ffffff;
+    --ink: #222;
+    --muted: #666;
+    --grid: #e4e7ec;       /* faint integer grid */
+    --grid-tick: #9aa1ab;  /* tick numbers */
+    --axis-S: #2b2b2b;     /* rest frame S */
+    --axis-Sp: #1565c0;    /* boosted frame S' */
+    --light: #d84315;      /* light cone */
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px;
+  }
+  h1 {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0 0 14px;
+  }
+  .wrap {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .diagram {
+    background: var(--panel);
+    border: 1px solid #e2e5e9;
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    display: block;
+  }
+  .controls {
+    background: var(--panel);
+    border: 1px solid #e2e5e9;
+    border-radius: 8px;
+    padding: 16px 18px;
+    width: 260px;
+  }
+  .controls label {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  input[type=range] {
+    width: 100%;
+    accent-color: var(--axis-Sp);
+  }
+  .readout {
+    margin-top: 16px;
+    font-size: 14px;
+    line-height: 1.7;
+  }
+  .readout .val {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+  .resetBtn {
+    margin-top: 14px;
+    font-size: 13px;
+    padding: 6px 12px;
+    border: 1px solid #cfd4da;
+    background: #fafbfc;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .resetBtn:hover { background: #f0f2f5; }
+  .legend {
+    margin-top: 16px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.95;
+  }
+  .swatch {
+    display: inline-block;
+    width: 22px;
+    border-top-width: 2px;
+    border-top-style: solid;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  text { font-family: inherit; }
+</style>
+</head>
+<body>
+  <h1>Minkowski Spacetime Diagram (c = 1)</h1>
+  <div class="wrap">
+    <svg id="diagram" class="diagram" width="560" height="560"
+         viewBox="0 0 560 560" aria-label="Minkowski spacetime diagram"></svg>
+
+    <div class="controls">
+      <label for="beta">Velocity &beta; (boost)</label>
+      <input id="beta" type="range" min="-0.9" max="0.9" step="0.01" value="0">
+
+      <div class="readout">
+        <div>&beta; = <span class="val" id="betaVal">0.000</span></div>
+        <div>&gamma; = <span class="val" id="gammaVal">1.000</span></div>
+      </div>
+
+      <button class="resetBtn" id="reset" type="button">Reset to &beta; = 0</button>
+
+      <div class="legend">
+        <div><span class="swatch" style="border-top-color:var(--axis-S)"></span>Rest frame S (ct, x)</div>
+        <div><span class="swatch" style="border-top-color:var(--axis-Sp)"></span>Boosted frame S&prime; (ct&prime;, x&prime;)</div>
+        <div><span class="swatch" style="border-top-color:var(--light);border-top-style:dashed"></span>Light cone (ct = &plusmn;x)</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ----- SVG namespace ---------------------------------------------------
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("diagram");
+
+  // ----- Plot geometry ---------------------------------------------------
+  // Square plot. RANGE is the half-width of the *box* in world units, so the
+  // plot covers exactly [-RANGE, RANGE] in both x and ct. The light cone, the
+  // S axes, and the S' axes are all clipped to this same box, so every axis
+  // shares one bounding square (no axis looks shorter than another).
+  var SIZE   = 560;                       // square viewport (px)
+  var MARGIN = 30;                        // px reserved at edges for labels
+  var RANGE  = 4;                         // world units from origin to box edge
+  var SCALE  = (SIZE / 2 - MARGIN) / RANGE; // px per world unit (SAME on both axes)
+  var OX = SIZE / 2;                      // origin X in screen px
+  var OY = SIZE / 2;                      // origin Y in screen px
+
+  // THE coordinate transform: world (x, ct) -> screen (px, py).
+  // x grows RIGHT;  ct grows UP, so screenY DECREASES as ct increases (minus).
+  // SCALE is identical on both axes, so ct = +/-x renders at exactly 45 deg.
+  function toScreen(x, ct) {
+    return { px: OX + x * SCALE, py: OY - ct * SCALE };
+  }
+
+  // Clip the ray from the origin in world-direction (dx, dy) to the square box
+  // [-RANGE, RANGE]^2 and return the world point on the box boundary. The
+  // dominant component always reaches +/-RANGE, so every axis tip lands on the
+  // same bounding square regardless of slope.
+  function clipDir(dx, dy) {
+    var tx = dx !== 0 ? RANGE / Math.abs(dx) : Infinity;
+    var ty = dy !== 0 ? RANGE / Math.abs(dy) : Infinity;
+    var t = Math.min(tx, ty);
+    return { x: t * dx, ct: t * dy };
+  }
+
+  // ----- Tiny DOM builders ----------------------------------------------
+  function make(tag, attrs) {
+    var el = document.createElementNS(NS, tag);
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+
+  // World-space line segment from (x1,ct1) to (x2,ct2).
+  function worldLine(x1, ct1, x2, ct2, attrs) {
+    var a = toScreen(x1, ct1), b = toScreen(x2, ct2);
+    return make("line", Object.assign({ x1: a.px, y1: a.py, x2: b.px, y2: b.py }, attrs));
+  }
+
+  function worldText(x, ct, str, attrs) {
+    var p = toScreen(x, ct);
+    var t = make("text", Object.assign({ x: p.px, y: p.py }, attrs));
+    t.textContent = str;
+    return t;
+  }
+
+  function cssVar(name, fallback) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+
+  // ----- Arrowhead markers (one per frame color) ------------------------
+  var defs = make("defs", {});
+  function arrowMarker(id, color) {
+    var m = make("marker", {
+      id: id, viewBox: "0 0 10 10",
+      refX: "8", refY: "5",
+      markerWidth: "7", markerHeight: "7",
+      orient: "auto"
+    });
+    m.appendChild(make("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: color }));
+    return m;
+  }
+  defs.appendChild(arrowMarker("arrowS",  cssVar("--axis-S",  "#2b2b2b")));
+  defs.appendChild(arrowMarker("arrowSp", cssVar("--axis-Sp", "#1565c0")));
+  svg.appendChild(defs);
+
+  // ----- Layers (order = paint order) -----------------------------------
+  // grid -> light cone -> S axes -> S' axes (drawn on top, rebuilt on input).
+  var gGrid   = make("g", {});
+  var gLight  = make("g", {});
+  var gAxisS  = make("g", {});
+  var gAxisSp = make("g", {});
+  svg.appendChild(gGrid);
+  svg.appendChild(gLight);
+  svg.appendChild(gAxisS);
+  svg.appendChild(gAxisSp);
+
+  // --- Faint integer grid, -RANGE..RANGE, clipped to a tidy box, with tick
+  //     numbers so a reader can read off unit coordinates. ---
+  for (var i = -RANGE; i <= RANGE; i++) {
+    // vertical grid line (constant x), spanning the box height
+    gGrid.appendChild(worldLine(i, -RANGE, i, RANGE,
+      { stroke: "var(--grid)", "stroke-width": 1 }));
+    // horizontal grid line (constant ct), spanning the box width
+    gGrid.appendChild(worldLine(-RANGE, i, RANGE, i,
+      { stroke: "var(--grid)", "stroke-width": 1 }));
+
+    if (i !== 0) {
+      // x-axis tick number, just below the x axis
+      gGrid.appendChild(worldText(i, -0.0, String(i),
+        { "text-anchor": "middle", "dominant-baseline": "hanging",
+          dy: "4", "font-size": 10, fill: "var(--grid-tick)" }));
+      // ct-axis tick number, just left of the ct axis
+      gGrid.appendChild(worldText(-0.0, i, String(i),
+        { "text-anchor": "end", "dominant-baseline": "middle",
+          dx: "-4", "font-size": 10, fill: "var(--grid-tick)" }));
+    }
+  }
+
+  // --- Light cone: ct = +x and ct = -x through the origin, dashed ---
+  gLight.appendChild(worldLine(-RANGE, -RANGE, RANGE, RANGE,
+    { stroke: "var(--light)", "stroke-width": 1.6, "stroke-dasharray": "6 5" }));
+  gLight.appendChild(worldLine(-RANGE, RANGE, RANGE, -RANGE,
+    { stroke: "var(--light)", "stroke-width": 1.6, "stroke-dasharray": "6 5" }));
+
+  // --- Rest-frame S axes, arrowheads on POSITIVE ends ---
+  // Each axis is drawn from its negative end to its positive end, so a single
+  // marker-end naturally puts the arrowhead on the positive tip.
+  gAxisS.appendChild(worldLine(-RANGE, 0, RANGE, 0,
+    { stroke: "var(--axis-S)", "stroke-width": 1.8, "marker-end": "url(#arrowS)" }));
+  gAxisS.appendChild(worldLine(0, -RANGE, 0, RANGE,
+    { stroke: "var(--axis-S)", "stroke-width": 1.8, "marker-end": "url(#arrowS)" }));
+  // x label: below-right of the +x tip.  ct label: left of the +ct tip.
+  gAxisS.appendChild(worldText(RANGE - 0.15, -0.0, "x",
+    { "text-anchor": "end", "dominant-baseline": "hanging", dy: "5",
+      "font-size": 15, "font-style": "italic", fill: "var(--axis-S)" }));
+  gAxisS.appendChild(worldText(-0.0, RANGE - 0.15, "ct",
+    { "text-anchor": "end", dx: "-5", "font-size": 15, "font-style": "italic",
+      fill: "var(--axis-S)" }));
+
+  // ----- Dynamic S' (boosted) axes --------------------------------------
+  // In (x, ct) coordinates:
+  //   ct' axis (worldline,  x = beta*ct) has direction (beta, 1).
+  //   x'  axis (simultaneity, ct = beta*x) has direction (1, beta).
+  // Reflecting (beta, 1) across ct = x swaps its components to (1, beta), the
+  // x' direction, so the scissor is EXACTLY symmetric about the light line for
+  // every beta. At beta = 0 they reduce to (0,1) and (1,0), coinciding with
+  // the S ct and x axes exactly.
+  function drawSp(beta) {
+    while (gAxisSp.firstChild) gAxisSp.removeChild(gAxisSp.firstChild);
+
+    // Positive tips clipped to the same box as the S axes.
+    var ctTip = clipDir(beta, 1);   // ct' positive end
+    var xTip  = clipDir(1, beta);   // x'  positive end
+
+    // ct' axis: full line through origin (negative tip is the mirror).
+    gAxisSp.appendChild(worldLine(-ctTip.x, -ctTip.ct, ctTip.x, ctTip.ct,
+      { stroke: "var(--axis-Sp)", "stroke-width": 1.8, "marker-end": "url(#arrowSp)" }));
+    // x' axis.
+    gAxisSp.appendChild(worldLine(-xTip.x, -xTip.ct, xTip.x, xTip.ct,
+      { stroke: "var(--axis-Sp)", "stroke-width": 1.8, "marker-end": "url(#arrowSp)" }));
+
+    // --- Labels ride along each tilted axis, offset OUTWARD along the axis
+    //     direction and nudged sideways so that at small |beta| they sit clear
+    //     of the overlapping ct / x labels (only color no longer has to do all
+    //     the work). White halo keeps them legible against the light cone. ---
+    var halo = { stroke: "var(--panel)", "stroke-width": 3, "paint-order": "stroke" };
+    var lblR = RANGE - 0.55;
+
+    // ct' label: along ct' unit dir, nudged to the RIGHT of the axis.
+    var cL = Math.hypot(beta, 1);
+    var cUx = beta / cL, cUy = 1 / cL;
+    gAxisSp.appendChild(worldText(cUx * lblR + 0.32, cUy * lblR - 0.05, "ct'",
+      Object.assign({ "text-anchor": "start", "font-size": 15, "font-style": "italic",
+        fill: "var(--axis-Sp)", "font-weight": 600 }, halo)));
+
+    // x' label: along x' unit dir, nudged DOWN-right of the axis.
+    var xL = Math.hypot(1, beta);
+    var xUx = 1 / xL, xUy = beta / xL;
+    gAxisSp.appendChild(worldText(xUx * lblR + 0.05, xUy * lblR - 0.40, "x'",
+      Object.assign({ "text-anchor": "start", "dominant-baseline": "hanging",
+        "font-size": 15, "font-style": "italic",
+        fill: "var(--axis-Sp)", "font-weight": 600 }, halo)));
+  }
+
+  // ----- Controls / readout ---------------------------------------------
+  var slider   = document.getElementById("beta");
+  var betaVal  = document.getElementById("betaVal");
+  var gammaVal = document.getElementById("gammaVal");
+  var resetBtn = document.getElementById("reset");
+
+  function update() {
+    var beta = parseFloat(slider.value);
+    var gamma = 1 / Math.sqrt(1 - beta * beta);
+    betaVal.textContent  = beta.toFixed(3);
+    gammaVal.textContent = gamma.toFixed(3);
+    drawSp(beta);
+  }
+
+  slider.addEventListener("input", update);
+  resetBtn.addEventListener("click", function () { slider.value = "0"; update(); });
+
+  update(); // initial render: beta = 0, S' overlaps S exactly
+})();
+</script>
+</body>
+</html>
